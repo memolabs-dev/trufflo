@@ -38,14 +38,24 @@ struct SettingsView: View {
                             dismiss()
                             onOpenFoyer()
                         }
-                        divider
-                        @Bindable var household = household
-                        Toggle(isOn: $household.sharesLivePosition) {
-                            rowLabel("person.2.wave.2", "Chiens du foyer à proximité")
+                        // Asked only with a household to give it to, and never
+                        // without saying what leaves the iPhone.
+                        if household.canAgreeToLivePosition {
+                            divider
+                            @Bindable var household = household
+                            Toggle(isOn: $household.sharesLivePosition) {
+                                rowLabel("person.2.wave.2", "Chiens du foyer à proximité")
+                            }
+                            .tint(Color.truffloForest)
+                            .padding(.top, 6)
+                            .accessibilityIdentifier("settings.nearby")
+                            Text(LivePositionConsent.disclosure)
+                                .font(.footnote)
+                                .foregroundStyle(Color.truffloSlate)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.leading, 40)
+                                .padding(.bottom, 10)
                         }
-                        .tint(Color.truffloForest)
-                        .padding(.vertical, 6)
-                        .accessibilityIdentifier("settings.nearby")
                     }
 
                     section("Rappels") {

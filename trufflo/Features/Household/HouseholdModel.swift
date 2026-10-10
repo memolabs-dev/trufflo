@@ -90,6 +90,7 @@ final class HouseholdModel {
         // failed network call still leaves this iPhone signed out.
         try? await client?.auth.signOut(scope: .local)
         try? sync?.purge()
+        forgetLivePositionConsent()
         isSignedIn = false
     }
 
@@ -111,6 +112,7 @@ final class HouseholdModel {
     func forgetSession() async {
         await stopLiveUpdates()
         try? await client?.auth.signOut(scope: .local)
+        forgetLivePositionConsent()
         isSignedIn = false
     }
 
@@ -187,38 +189,60 @@ final class HouseholdModel {
 
     // MARK: - Nearby dogs of the foyer (on agreement, 2026-10-08)
 
-    static let sharesLivePositionKey = "foyer.sharesLivePosition"
+    private let consent = LivePositionConsent(defaults: .standard)
+    private let livePositionWrites = LivePositionSequencer()
 
-    /// Off by default. When on, my position goes to my household during my
+    /// Off by default. When on, my position goes to this household during my
     /// balades only (`ActiveWalkView`), rounded and short-lived on the server.
+    /// The agreement belongs to this household and this account
+    /// (`LivePositionConsent`): it cannot be given without a household.
     var sharesLivePosition: Bool {
         get {
             access(keyPath: \.sharesLivePosition)
-            return UserDefaults.standard.bool(forKey: Self.sharesLivePositionKey)
+            guard let household = sync?.household() else { return false }
+            return consent.isGiven(householdID: household.id, userID: household.myUserID)
         }
         set {
             withMutation(keyPath: \.sharesLivePosition) {
-                UserDefaults.standard.set(newValue, forKey: Self.sharesLivePositionKey)
+                if newValue, let household = sync?.household() {
+                    consent.give(householdID: household.id, userID: household.myUserID)
+                } else {
+                    consent.forget()
+                }
             }
             if !newValue { Task { await stopLivePosition() } }
         }
     }
 
+    /// Whether the agreement can be asked: signed in, with a household to give it to.
+    var canAgreeToLivePosition: Bool { isSignedIn && sync?.household() != nil }
+
     /// Whether a balade should share and read positions now.
-    var canShareLivePosition: Bool { sharesLivePosition && isSignedIn && sync?.household() != nil }
+    var canShareLivePosition: Bool { isSignedIn && sharesLivePosition }
 
     /// Sends my position and returns the other members' who share theirs.
     /// Failures are quiet: the balade never depends on the network.
     func exchangeLivePosition(latitude: Double, longitude: Double) async -> [NearbyDog] {
         guard canShareLivePosition, let sync else { return [] }
-        try? await sync.shareLivePosition(latitude: latitude, longitude: longitude)
+        await livePositionWrites.run {
+            try? await sync.shareLivePosition(latitude: latitude, longitude: longitude)
+        }
         let others = (try? await sync.othersLivePositions()) ?? []
         return others.map { NearbyDog(id: $0.userID, latitude: $0.latitude, longitude: $0.longitude) }
     }
 
+    /// Deletes my position, after any share still on its way.
     func stopLivePosition() async {
         guard let sync, isSignedIn else { return }
-        try? await sync.stopLivePosition()
+        await livePositionWrites.run {
+            try? await sync.stopLivePosition()
+        }
+    }
+
+    /// The household is gone from this iPhone (left, deleted, revoked, signed
+    /// out, erased): the agreement given to it goes with it.
+    private func forgetLivePositionConsent() {
+        withMutation(keyPath: \.sharesLivePosition) { consent.forget() }
     }
 
     /// The owner's invites still open; empty on any failure (the list is a
@@ -236,7 +260,7 @@ final class HouseholdModel {
     func leave() async {
         guard let sync else { return }
         await run { try await sync.leave() }
-        if sync.household() == nil { await stopLiveUpdates() }
+        if sync.household() == nil { await householdEnded() }
     }
 
     func setRole(_ role: HouseholdRole, of userID: UUID) async {
@@ -252,7 +276,7 @@ final class HouseholdModel {
     func deleteHousehold() async {
         guard let sync else { return }
         await run { try await sync.deleteHousehold() }
-        if sync.household() == nil { await stopLiveUpdates() }
+        if sync.household() == nil { await householdEnded() }
     }
 
     /// Quiet when there is nothing to do: no household, no session, already busy.
@@ -262,7 +286,13 @@ final class HouseholdModel {
             if try await sync.sync().revoked { lostHousehold = name }
         }
         // Revoked during this sync: nothing left to listen to.
-        if sync.household() == nil { await stopLiveUpdates() }
+        if sync.household() == nil { await householdEnded() }
+    }
+
+    /// Nothing left to listen to, nobody left to share a position with.
+    private func householdEnded() async {
+        await stopLiveUpdates()
+        forgetLivePositionConsent()
     }
 
     private func run(_ work: () async throws -> Void) async {

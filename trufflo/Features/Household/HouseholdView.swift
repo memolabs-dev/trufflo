@@ -647,7 +647,7 @@ struct HouseholdView: View {
             }
             .tint(Color.truffloForest)
             .accessibilityIdentifier("household.nearby")
-            Text("Pendant vos balades seulement, votre position, arrondie à une dizaine de mètres, est visible des membres de ce foyer et de personne d'autre. Vous êtes prévenu quand l'un d'eux, qui l'a activé aussi, passe à moins de 50 m. Elle est effacée à la fin de la balade, et le serveur l'oublie deux minutes après le dernier envoi.")
+            Text(LivePositionConsent.disclosure)
                 .font(.footnote)
                 .foregroundStyle(Color.truffloSlate)
                 .fixedSize(horizontal: false, vertical: true)

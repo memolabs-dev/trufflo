@@ -164,11 +164,14 @@ struct PlanWalkSheet: View {
     }
 
     private func search() {
+        if Self.fieldStillNames(place?.name, query: query) { results = []; return }
+        // The field no longer says the chosen place: it is no longer chosen,
+        // even when the text is too short to search (cleared, one letter).
+        place = nil
         let text = query.trimmingCharacters(in: .whitespaces)
-        guard text.count >= 3, text != place?.name else { results = []; return }
+        guard text.count >= 3 else { results = []; return }
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = text
-        place = nil
         Task {
             isSearching = true
             results = (try? await MKLocalSearch(request: request).start().mapItems.prefix(5)).map(Array.init) ?? []
@@ -187,6 +190,12 @@ struct PlanWalkSheet: View {
             WalkReminder.cancel()
         }
         dismiss()
+    }
+
+    /// Whether the search field still says the chosen place's name.
+    static func fieldStillNames(_ placeName: String?, query: String) -> Bool {
+        guard let placeName else { return false }
+        return query.trimmingCharacters(in: .whitespaces) == placeName.trimmingCharacters(in: .whitespaces)
     }
 
     private static func nextRoundHour() -> Date {
